@@ -2,60 +2,32 @@ package server
 
 import (
 	"net/http"
-	"strconv"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/langgenius/dify-plugin-daemon/internal/types/app"
-	"github.com/langgenius/dify-plugin-daemon/pkg/utils/network"
+	"github.com/stretchr/testify/require"
 )
 
 func TestEndpointParams(t *testing.T) {
-	port, err := network.GetRandomPort()
-	if err != nil {
-		t.Errorf("failed to get random port: %s", err.Error())
-		return
+	server := &App{
+		endpointHandler: func(ctx *gin.Context, hookID string, maxExecutionTime time.Duration, path string) {
+			require.Equal(t, "1111", hookID)
+			require.Equal(t, "/v1/chat/completions", path)
+			require.Equal(t, 30*time.Second, maxExecutionTime)
+			ctx.Status(http.StatusNoContent)
+		},
 	}
-
-	globalHookId := ""
-	globalHookPath := ""
-
-	handler := func(ctx *gin.Context, hook_id string, maxExecutionTime time.Duration, path string) {
-		globalHookId = hook_id
-		globalHookPath = path
-	}
-
-	appPointer := &App{
-		endpointHandler: handler,
-	}
-	cancel := appPointer.server(&app.Config{
-		ServerPort:            port,
-		PluginEndpointEnabled: true,
-		HealthApiLogEnabled:   true,
+	router := gin.New()
+	server.endpointGroup(router.Group("/e"), &app.Config{
+		PluginEndpointEnabled:     true,
+		PluginMaxExecutionTimeout: 30,
 	})
-	defer cancel()
 
-	// test endpoint params
-	client := &http.Client{}
-	req, err := http.NewRequest("POST", "http://localhost:"+strconv.Itoa(int(port))+"/e/1111/v1/chat/completions", nil)
-	if err != nil {
-		t.Errorf("failed to create request: %s", err.Error())
-		return
-	}
-	_, err = client.Do(req)
-	if err != nil {
-		t.Errorf("failed to send request: %s", err.Error())
-		return
-	}
-
-	if globalHookId != "1111" {
-		t.Errorf("hook id not match: %s", globalHookId)
-		return
-	}
-
-	if globalHookPath != "/v1/chat/completions" {
-		t.Errorf("hook path not match: %s", globalHookPath)
-		return
-	}
+	req := httptest.NewRequest(http.MethodPost, "/e/1111/v1/chat/completions", nil)
+	resp := httptest.NewRecorder()
+	router.ServeHTTP(resp, req)
+	require.Equal(t, http.StatusNoContent, resp.Code)
 }
